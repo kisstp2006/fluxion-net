@@ -34,7 +34,7 @@ const Server = struct {
     }
 
     fn url(s: *const Server, buffer: []u8, path: []const u8) []const u8 {
-        return std.fmt.bufPrint(buffer, "http://127.0.0.1:{d}{s}", .{ s.port, path }) catch unreachable;
+        return std.mem.print(buffer, "http://127.0.0.1:{d}{s}", .{ s.port, path }) catch unreachable;
     }
 
     fn lastTarget(s: *const Server) []const u8 {
@@ -88,7 +88,7 @@ const Server = struct {
             s.body_len = try body_reader.readSliceShort(&s.body);
         }
 
-        const path = target[0 .. std.mem.indexOfScalar(u8, target, '?') orelse target.len];
+        const path = target[0 .. std.mem.findScalar(u8, target, '?') orelse target.len];
         if (std.mem.eql(u8, path, "/hello")) {
             try request.respond("hi there", .{ .extra_headers = &.{.{ .name = "x-test", .value = "yes" }} });
         } else if (std.mem.eql(u8, path, "/echo")) {
@@ -220,7 +220,7 @@ test "a body saved to a file, whole or not at all" {
     defer tmp.cleanup();
     var folder: [Io.Dir.max_path_bytes]u8 = undefined;
     const root = folder[0..try tmp.dir.realPath(testing.io, &folder)];
-    const path = try std.fs.path.join(testing.allocator, &.{ root, "deep", "big.bin" });
+    const path = try std.Io.Dir.path.join(testing.allocator, &.{ root, "deep", "big.bin" });
     defer testing.allocator.free(path);
 
     var c: Client = .init(testing.allocator, testing.io, .{ .allow_plain_http = true });
@@ -239,7 +239,7 @@ test "a body saved to a file, whole or not at all" {
     try testing.expectError(error.FileNotFound, tmp.dir.access(testing.io, "deep/big.bin.part", .{}));
 
     // What is not a success is not saved: its body says why.
-    const missing = try std.fs.path.join(testing.allocator, &.{ root, "missing.bin" });
+    const missing = try std.Io.Dir.path.join(testing.allocator, &.{ root, "missing.bin" });
     defer testing.allocator.free(missing);
     _ = try c.send(.{ .url = server.url(&buffer, "/nothing"), .save_to = missing });
     var refused = try only(&c);

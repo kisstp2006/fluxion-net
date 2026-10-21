@@ -35,7 +35,7 @@ const http = std.http;
 
 const Client = @This();
 
-const is_web = builtin.cpu.arch.isWasm();
+const is_web = builtin.target.cpu.arch.isWasm();
 
 gpa: Allocator,
 io: Io,
@@ -227,7 +227,7 @@ pub fn deinit(c: *Client) void {
 pub fn send(c: *Client, request: Request) Allocator.Error!Id {
     const job = try c.gpa.create(Job);
     errdefer c.gpa.destroy(job);
-    job.* = .{ .id = @enumFromInt(c.next_id), .arena = .init(c.gpa) };
+    job.* = .{ .id = @fromBackingInt(c.next_id), .arena = .init(c.gpa) };
     errdefer job.arena.deinit();
     const a = job.arena.allocator();
     var copy = request;
@@ -384,7 +384,7 @@ fn perform(c: *Client, job: *Job) Error!Response {
 
     const has_body = r.body.len > 0 or r.method.requestHasBody();
     var req = c.http_client.request(r.method, uri, .{
-        .redirect_behavior = if (has_body) .unhandled else @enumFromInt(r.redirects),
+        .redirect_behavior = if (has_body) .unhandled else @fromBackingInt(r.redirects),
         .headers = .{
             .user_agent = .{ .override = c.options.user_agent },
             .content_type = if (has_body) .{ .override = r.content_type orelse "application/octet-stream" } else .omit,
@@ -405,7 +405,7 @@ fn perform(c: *Client, job: *Job) Error!Response {
     var redirect_buffer: [8 * 1024]u8 = undefined;
     var response = req.receiveHead(if (has_body) &.{} else &redirect_buffer) catch |err| return job.from(err);
 
-    var out: Response = .{ .status = @intFromEnum(response.head.status), .arena = .init(c.gpa) };
+    var out: Response = .{ .status = @backingInt(response.head.status), .arena = .init(c.gpa) };
     errdefer out.arena.deinit();
     const a = out.arena.allocator();
     var headers: std.ArrayList(Header) = .empty;
@@ -458,10 +458,10 @@ fn readFailure(response: *http.Client.Response) anyerror {
 
 fn save(c: *Client, job: *Job, reader: *Io.Reader, response: *http.Client.Response, path: []const u8) Error!u64 {
     const dir = Io.Dir.cwd();
-    if (std.fs.path.dirname(path)) |parent| {
+    if (std.Io.Dir.path.dirname(path)) |parent| {
         dir.createDirPath(c.io, parent) catch |err| return job.failed(error.CannotSave, @errorName(err));
     }
-    const part = try std.fmt.allocPrint(job.arena.allocator(), "{s}.part", .{path});
+    const part = try job.arena.allocator().print("{s}.part", .{path});
     var file = dir.createFile(c.io, part, .{}) catch |err| return job.failed(error.CannotSave, @errorName(err));
     var buffer: [16 * 1024]u8 = undefined;
     var w = file.writer(c.io, &buffer);
@@ -564,7 +564,7 @@ const web = struct {
         var headers: std.ArrayList(Header) = .empty;
         var lines = std.mem.tokenizeScalar(u8, head, '\n');
         while (lines.next()) |line| {
-            const colon = std.mem.indexOfScalar(u8, line, ':') orelse continue;
+            const colon = std.mem.findScalar(u8, line, ':') orelse continue;
             try headers.append(a, .{ .name = line[0..colon], .value = std.mem.trim(u8, line[colon + 1 ..], " ") });
         }
         out.headers = headers.items;
@@ -577,10 +577,10 @@ const web = struct {
     /// Written as `<path>.part` and renamed, as a body streamed to a file is.
     fn saveWhole(c: *Client, job: *Job, bytes: []const u8, path: []const u8) Error!void {
         const dir = Io.Dir.cwd();
-        if (std.fs.path.dirname(path)) |parent| {
+        if (std.Io.Dir.path.dirname(path)) |parent| {
             dir.createDirPath(c.io, parent) catch |err| return job.failed(error.CannotSave, @errorName(err));
         }
-        const part = try std.fmt.allocPrint(job.arena.allocator(), "{s}.part", .{path});
+        const part = try job.arena.allocator().print("{s}.part", .{path});
         dir.writeFile(c.io, .{ .sub_path = part, .data = bytes }) catch |err| return job.failed(error.CannotSave, @errorName(err));
         Io.Dir.rename(dir, part, dir, path, c.io) catch |err| {
             dir.deleteFile(c.io, part) catch {};
