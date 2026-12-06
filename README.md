@@ -62,6 +62,7 @@ The page's rules hold there. Another site answers only if it allows this page to
 ## Tests
 
 `zig build test` runs the client against a server on this machine: answers, statuses, redirects, a URL kept as it was written, a body and its type, plain HTTP refused, what takes too long, what is too large, what is cancelled before it starts, and a file saved whole.
+`zig build bench -- --out net.json` times requests against a server it runs on 127.0.0.1, as fluxion-bench-v1 JSON.
 
 ## Licence
 
