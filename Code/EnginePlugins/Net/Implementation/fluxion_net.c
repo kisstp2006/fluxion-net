@@ -613,8 +613,10 @@ static int sock_write(sock_t s, job *j, const void *src, size_t len) {
 
 #if FX_PLATFORM_WINDOWS
 #include "Win/fluxion_net_tls_win.inl"
-#else
+#elif defined(FX_NET_NO_TLS)
 #include "NoImpl/fluxion_net_tls_noimpl.inl"
+#else
+#include "Posix/fluxion_net_tls_mbedtls.inl"
 #endif
 
 static long conn_raw_read(conn *k, job *j, void *dst, size_t cap) {

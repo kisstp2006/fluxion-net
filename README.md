@@ -9,8 +9,13 @@ client's, a few at a time, and the answers are collected on the thread that
 asked, once a frame. A game's loop never waits for the network.
 
 HTTP/1.1 is the library's own, over the system's sockets, with connections kept
-alive and reused. HTTPS is the system's TLS: Schannel on Windows, checking the
-server's certificate against the system's trusted roots and the host's name.
+alive and reused. HTTPS checks the server's certificate against the system's
+trusted roots and the host's name: through Schannel, the system's own TLS, on
+Windows, and through [Mbed TLS](https://github.com/Mbed-TLS/mbedtls) (3.6, TLS
+1.2 and 1.3, built into the core) on Linux and Android, with the roots read from
+the system's bundle or folder (`/etc/ssl/certs/ca-certificates.crt` and its
+kin; Android's `/apex/com.android.conscrypt/cacerts` and
+`/system/etc/security/cacerts`).
 Plain HTTP is refused unless the client is told to allow it: a game's requests
 carry keys and scores.
 
@@ -77,8 +82,9 @@ time, stops within 20 ms: its worker waits on its socket in slices that short.
 
 | | |
 | --- | --- |
-| Windows | HTTP and HTTPS (Schannel). |
-| Linux, Android | HTTP. HTTPS fails with `TLS` and says so: the system's TLS is not wired up yet (the Zig library before this had its own). |
+| Windows | HTTP and HTTPS (Schannel). Tested. |
+| Linux | HTTP and HTTPS (Mbed TLS). Tested (Ubuntu 24.04, under WSL). |
+| Android | HTTP and HTTPS (Mbed TLS). Built and linked with the NDK (API 24); the same code as Linux's, not yet run on a device. |
 | Browser (`wasm32-wasi`) | A request is the page's own `fetch`; see below. |
 
 ## In a browser
@@ -137,6 +143,11 @@ zig build test-c3 -Dc3c=<c3c>    # the C3 module
 zig build test-managed           # the C# layer (.NET 10)
 zig build bench [-- --out net.json]
 ```
+
+Mbed TLS (Apache-2.0, used under that licence) is fetched only when the target
+is not Windows or a browser: a Windows build neither downloads nor compiles it.
+Its configuration changes are in `Implementation/Posix/fluxion_net_mbedtls_config.h`:
+threading on, for the workers; key storage off, since a client keeps no keys.
 
 The Zig API (`src/`) was replaced by this C core on 2026-12-07; a Zig program
 uses the C header (`@cImport` or `addTranslateC`). Versions up to 0.2 are the

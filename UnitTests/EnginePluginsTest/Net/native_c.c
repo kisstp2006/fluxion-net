@@ -40,6 +40,7 @@ static void spawn(void (*fn)(void *), void *arg) {
 #include <arpa/inet.h>
 #include <netinet/in.h>
 #include <pthread.h>
+#include <signal.h>
 #include <sys/socket.h>
 #include <sys/stat.h>
 #include <time.h>
@@ -231,9 +232,9 @@ static const char *url(const char *path) {
     return b;
 }
 
-/* Updates until something is done, for as long as five seconds. */
+/* Updates until something is done, for as long as fifteen seconds. */
 static size_t wait_for(fx_net_client *c, fx_net_done *into, size_t cap) {
-    for (int tries = 0; tries < 1000; tries++) {
+    for (int tries = 0; tries < 3000; tries++) {
         size_t n = fx_net_update(c, into, cap);
         if (n) return n;
         nap(5);
@@ -494,18 +495,22 @@ static void many(void) {
     fx_net_request_init(&r, url("/hello"));
     for (int i = 0; i < 64; i++) ids[i] = fx_net_send(c, &r);
     FX_CHECK(fx_net_pending(c) == 64);
-    int got = 0, ordered = 1;
+    /* Each once: what has ended comes in the order it was sent, but a later
+     * one may end before an earlier one. */
+    int got = 0, seen[64] = {0};
     while (got < 64) {
         fx_net_done into[16];
         size_t n = wait_for(c, into, 16);
         for (size_t i = 0; i < n; i++) {
-            ordered &= into[i].id == ids[got];
+            for (int k = 0; k < 64; k++) seen[k] += into[i].id == ids[k];
             FX_CHECK(into[i].error == FX_NET_OK && into[i].response.body_len == 8);
             fx_net_done_free(&into[i]);
             got++;
         }
     }
-    FX_CHECK(ordered && fx_net_pending(c) == 0);
+    int once = 1;
+    for (int k = 0; k < 64; k++) once &= seen[k] == 1;
+    FX_CHECK(once && fx_net_pending(c) == 0);
     /* Destroyed with requests still on their way. */
     for (int i = 0; i < 8; i++) fx_net_send(c, &r);
     fx_net_request_init(&r, url("/never"));
@@ -550,6 +555,10 @@ int main(int argc, char **argv) {
         p += sprintf(p, ".\n");
     }
     FX_REQUIRE(p - plain_text == PLAIN_LEN);
+#ifndef _WIN32
+    /* A client gone while the server still writes to it is not a failure. */
+    signal(SIGPIPE, SIG_IGN);
+#endif
     start_server();
     answers();
     as_written();

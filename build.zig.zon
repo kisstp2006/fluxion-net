@@ -10,6 +10,12 @@
             .url = "git+https://github.com/kisstp2006/fluxion-foundation#e6d840da6883e2604f55a140177b3cc8814498c1",
             .hash = "fluxion_foundation-0.1.0-mkzx8FxDAAC21koYy6Gfa0wpFwQV0-8AuOrBLZsegVpZ",
         },
+        .mbedtls = .{
+            .url = "git+https://github.com/Mbed-TLS/mbedtls?ref=v3.6.8#82e69999f91126589a28b70dd75b69fbcabe2711",
+            .hash = "N-V-__8AAJiVmgK8m52FlgB-3nQfNv4JiOPOA4rdnbtfFuq8",
+            // Only for HTTPS on Linux and Android: Windows uses Schannel.
+            .lazy = true,
+        },
     },
     .paths = .{
         "build.zig",

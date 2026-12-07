@@ -126,6 +126,7 @@ static int sock_connect(const char *host, uint16_t port, job *j, sock_t *out, co
             continue;
         }
         /* select, not WSAPoll: it is select that says a connect failed. */
+        uint64_t began = now_ns();
         for (;;) {
             fd_set w, e;
             FD_ZERO(&w);
@@ -138,6 +139,14 @@ static int sock_connect(const char *host, uint16_t port, job *j, sock_t *out, co
                 closesocket(s);
                 freeaddrinfo(found);
                 return FX_NET_CANCELLED;
+            }
+            /* Another address to try: this one gets two seconds, so an
+             * address that never answers (IPv6 with no route) does not
+             * take all of the request's time. */
+            if (ready == 0 && a->ai_next && now_ns() - began > 2000000000u) {
+                last = WSAETIMEDOUT;
+                sock_close(s);
+                break;
             }
             if (ready == 0) continue;
             int err = 0, len = sizeof err;

@@ -55,6 +55,7 @@ static void nap_forever(void) { Sleep(INFINITE); }
 #include <netinet/in.h>
 #include <netinet/tcp.h>
 #include <pthread.h>
+#include <signal.h>
 #include <sys/socket.h>
 #include <time.h>
 #include <unistd.h>
@@ -359,6 +360,9 @@ int main(int argc, char **argv) {
         x ^= x << 13, x ^= x >> 7, x ^= x << 17;
         large_body[i] = (uint8_t)x;
     }
+#ifndef _WIN32
+    signal(SIGPIPE, SIG_IGN);
+#endif
     char base[96];
     if (server) snprintf(base, sizeof base, "%s", server);
     else snprintf(base, sizeof base, "http://127.0.0.1:%u", start_server());
