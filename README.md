@@ -1,54 +1,93 @@
 # Fluxion Net
 
-Web requests for games and the tools around them, in Zig.
+Web requests for games and the tools around them: a C core with a C3 module and
+a C# layer over it.
 
-A game asks a web API for its scores, its trophies or a file, and must not stop while the answer comes. Here each request runs on a thread of its own, a few at a time, and the answers are collected on the thread that asked, once a frame. A game's loop never waits for the network.
+A game asks a web API for its scores, its trophies or a file, and must not stop
+while the answer comes. Here each request runs on a worker thread of the
+client's, a few at a time, and the answers are collected on the thread that
+asked, once a frame. A game's loop never waits for the network.
 
-HTTPS goes over the standard library's client and TLS, with the system's trusted certificates (Windows, Linux, Android). Plain HTTP is refused unless the client is told to allow it: a game's requests carry keys and scores.
+HTTP/1.1 is the library's own, over the system's sockets, with connections kept
+alive and reused. HTTPS is the system's TLS: Schannel on Windows, checking the
+server's certificate against the system's trusted roots and the host's name.
+Plain HTTP is refused unless the client is told to allow it: a game's requests
+carry keys and scores.
 
 ## Use
 
-```zig
-const net = @import("fluxion_net");
+```c
+fx_net_client *net = fx_net_create(NULL);
 
-var client: net.Client = .init(gpa, io, .{});
-defer client.deinit();
+fx_net_request scores;
+fx_net_request_init(&scores, "https://api.example.com/scores?game=1&signature=...");
+uint32_t asked = fx_net_send(net, &scores);
 
-const scores = try client.send(.{ .url = "https://api.example.com/scores?game=1&signature=..." });
-const level = try client.send(.{ .url = "https://example.com/level2.bin", .save_to = "C:/Users/me/AppData/Roaming/game/level2.bin" });
+fx_net_request level;
+fx_net_request_init(&level, "https://example.com/level2.bin");
+level.save_to = "C:/Users/me/AppData/Roaming/game/level2.bin";
+uint32_t saving = fx_net_send(net, &level);
 
 // Each frame:
-var done: [8]net.Done = undefined;
-for (client.update(&done)) |*d| {
-    defer d.deinit();
-    const answer = d.result catch |err| {
-        std.log.warn("{t}: {s}", .{ err, d.reason });
-        continue;
-    };
-    if (d.id == scores) show(answer.status, answer.body);
+fx_net_done done[8];
+size_t n = fx_net_update(net, done, 8);
+for (size_t i = 0; i < n; i++) {
+    if (done[i].error) log("%s: %s", fx_net_error_name(done[i].error), done[i].reason);
+    else if (done[i].id == asked) show(done[i].response.status, done[i].response.body, done[i].response.body_len);
+    fx_net_done_free(&done[i]);
 }
-if (client.progress(level)) |p| bar(p.received, p.total);
+fx_net_progress p;
+if (fx_net_get_progress(net, saving, &p)) bar(p.received, p.has_total ? p.total : 0);
+```
+
+```csharp
+using var net = new Client();
+uint asked = net.Send(new Request("https://api.example.com/scores?game=1"));
+// Each frame:
+foreach (var done in net.Update())
+    using (done) if (done.Error == NetError.Ok) Show(done.Status, done.BodyText);
 ```
 
 ## Pieces
 
 | | What it is |
 | --- | --- |
-| `Client` | Sends, keeps what is on its way, and gives what has ended. `send`, `update` once a frame, `cancel`, `progress`, `pending`. |
-| `Request` | Its method, URL, headers, body and its type, how long it may take (`timeout_ms`, 30 s), the longest body it takes into memory (`max_body`, 64 MiB), how many redirects it follows, and `save_to` for a file. |
-| `Response` | Its status (a 404 is an answer, not a failure), headers, `header(name)`, body, and size. |
-| `Done` | A request that has ended: its `id`, its `Response` or its `Error`, and `reason`, the system's own word for what failed. |
-| `Error` | `BadUrl`, `NotSecure`, `Dns`, `Connect`, `Tls`, `Timeout`, `Cancelled`, `TooLarge`, `Broken`, `CannotSave`. |
+| `fx_net_client` | Sends, keeps what is on its way, and gives what has ended. `fx_net_send`, `fx_net_update` once a frame, `fx_net_cancel`, `fx_net_get_progress`, `fx_net_pending`. |
+| `fx_net_request` | Its method, URL, headers, body and its type, how long it may take (`timeout_ms`, 30 s), the longest body it takes into memory (`max_body`, 64 MiB), how many redirects it follows (5), and `save_to` for a file. `fx_net_request_init` sets these. |
+| `fx_net_response` | Its status (a 404 is an answer, not a failure), headers (`fx_net_header_find`), body, and size. |
+| `fx_net_done` | A request that has ended: its `id`, its response or its `error`, and `reason`, the system's own word for what failed. The caller's to `fx_net_done_free`. |
+| `fx_net_error` | `BAD_URL`, `NOT_SECURE`, `DNS`, `CONNECT`, `TLS`, `TIMEOUT`, `CANCELLED`, `TOO_LARGE`, `BROKEN`, `CANNOT_SAVE`, `OUT_OF_MEMORY`. |
 
-A URL goes out as it is written: its path and query are not encoded again, so a request signed over its URL arrives with the URL it was signed over.
+A URL goes out as it is written: its path and query are not encoded again, so a
+request signed over its URL arrives with the URL it was signed over.
 
-A body saved to a file is written as `<path>.part` and renamed when it is whole; its folders are made. A file at the path is never half of one. Only a success is saved: any other answer's body - a 404's page - is read into memory, to say why.
+An answer compressed with gzip or deflate (the two asked for) comes out plain;
+the inflating is the library's own.
 
-`Options.max_running` (4) is how many requests are on their way at once; the rest wait their turn, in the order they were sent. With no thread to give it, a request runs where it is sent.
+A body saved to a file is written as `<path>.part` and renamed when it is
+whole; its folders are made. A file at the path is never half of one. Only a
+success is saved: any other answer's body - a 404's page - is read into memory,
+to say why.
+
+`max_running` (4) is how many requests are on their way at once; the rest wait
+their turn, in the order they were sent. A request being cancelled, or past its
+time, stops within 20 ms: its worker waits on its socket in slices that short.
+
+## Systems
+
+| | |
+| --- | --- |
+| Windows | HTTP and HTTPS (Schannel). |
+| Linux, Android | HTTP. HTTPS fails with `TLS` and says so: the system's TLS is not wired up yet (the Zig library before this had its own). |
+| Browser (`wasm32-wasi`) | A request is the page's own `fetch`; see below. |
 
 ## In a browser
 
-Built for `wasm32-wasi`, a request is the page's own `fetch`, and the same calls ask and collect. `src/fluxion-net.js` is the page's half - a dependant takes it from the build as `dep.namedLazyPath("fluxion-net.js")` and installs it beside its module - and it is one more glue for the platform's:
+Built for `wasm32-wasi`, a request is the page's own `fetch`, and the same calls
+ask and collect. `Code/EnginePlugins/Net/Implementation/Web/fluxion-net.js` is
+the page's half - a dependant takes it from the build as
+`dep.namedLazyPath("fluxion-net.js")` and installs it beside its module - and it
+is one more glue for the platform's:
 
 ```js
 import { Platform } from "./fluxion-platform.js";
@@ -57,12 +96,51 @@ import { Net } from "./fluxion-net.js";
 await new Platform({ canvas }).run("./game.wasm", { with: [new Net()] });
 ```
 
-The page's rules hold there. Another site answers only if it allows this page to ask it (CORS), and a refusal looks to the page like a host that cannot be reached: `Connect`, with the browser's own word in its console. The browser sends its own user agent. A request with a body follows no redirect, as anywhere, but the browser makes one a failure (`Connect`) rather than an answer. A file saved to is written whole once the answer is, into the program's own files.
+The page's rules hold there. Another site answers only if it allows this page
+to ask it (CORS), and a refusal looks to the page like a host that cannot be
+reached: `CONNECT`, with the browser's own word in its console. The browser
+sends its own user agent. A file saved to is written whole once the answer is,
+into the program's own files.
 
-## Tests
+## Speed
 
-`zig build test` runs the client against a server on this machine: answers, statuses, redirects, a URL kept as it was written, a body and its type, plain HTTP refused, what takes too long, what is too large, what is cancelled before it starts, and a file saved whole.
-`zig build bench -- --out net.json` times requests against a server it runs on 127.0.0.1, as fluxion-bench-v1 JSON.
+Against the Zig library this replaced, both run against one server on
+127.0.0.1, best of three runs each (`zig build bench`, a 6-core laptop):
+
+| Case | Zig | C | |
+| --- | --- | --- | --- |
+| a small GET, sent and collected | 47.0 µs | 39.2 µs | 17% less |
+| a 1 KiB POST, echoed | 50.1 µs | 43.9 µs | 12% less |
+| a 1 MiB body | 1.78 ms | 0.89 ms | half |
+| 64 small GETs, 4 at a time | 972 µs | 888 µs | 9% less |
+| `update` with nothing on its way | 38 ns | 4 ns | |
+| a request with 8 headers queued and cancelled | 442 ns | 276 ns | 38% less |
+
+A worker spins a moment before it sleeps, since a game's next request tends to
+come right after its last answer; a body of known length is read straight into
+the buffer it is given back in.
+
+## Layout
+
+| Folder | What is in it |
+| --- | --- |
+| `Code/EnginePlugins/Net/` | The C header (`fluxion_net.h`), the core (`Implementation/`: the client and HTTP, inflate, and the system's parts in `Win/`, `Posix/`, `Web/` and `NoImpl/`), the C3 module (`C3/`) and the C# layer (`Managed/Fluxion.Net/`). |
+| `UnitTests/EnginePluginsTest/Net/` | The C, C3 and C# tests, against servers they run on this machine. |
+| `Tools/Bench/` | The benchmark, and its server (`--serve`) for timing another client against the same one. |
+
+## Build
+
+```bash
+zig build test [-- --internet]   # the C API against a server on this machine; with --internet, HTTPS too
+zig build native                 # fluxion_net (shared) and fluxion_net_static
+zig build test-c3 -Dc3c=<c3c>    # the C3 module
+zig build test-managed           # the C# layer (.NET 10)
+zig build bench [-- --out net.json]
+```
+
+The Zig API (`src/`) was replaced by this C core on 2026-12-07; a Zig program
+uses the C header (`@cImport` or `addTranslateC`). Versions up to 0.2 are the
+Zig library.
 
 ## Licence
 

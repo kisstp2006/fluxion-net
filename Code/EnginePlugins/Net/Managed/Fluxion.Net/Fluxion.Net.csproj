@@ -1,0 +1,19 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
+    <PackageId>Fluxion.Net</PackageId>
+    <Version>0.3.0</Version>
+    <Description>C# layer over the Fluxion Net C core: web requests for games, a few at a time on worker threads, collected once a frame.</Description>
+    <!-- Where the shared library is: `zig build native` puts it in zig-out/bin (Windows) or zig-out/lib. -->
+    <FluxionNetNativeDir Condition="'$(FluxionNetNativeDir)' == '' and '$(OS)' == 'Windows_NT'">$(MSBuildThisFileDirectory)../../../../../zig-out/bin</FluxionNetNativeDir>
+    <FluxionNetNativeDir Condition="'$(FluxionNetNativeDir)' == ''">$(MSBuildThisFileDirectory)../../../../../zig-out/lib</FluxionNetNativeDir>
+  </PropertyGroup>
+  <ItemGroup>
+    <None Include="$(FluxionNetNativeDir)/*fluxion_net.so;$(FluxionNetNativeDir)/*fluxion_net.dylib;$(FluxionNetNativeDir)/*fluxion_net.dll"
+          Link="%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+  </ItemGroup>
+</Project>

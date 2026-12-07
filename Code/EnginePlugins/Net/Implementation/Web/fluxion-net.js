@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: BSD-2-Clause
 //
-// The other side of `Client.zig` in a browser: each request is the page's own
+// The other side of fluxion_net.c (its Web part) in a browser: each request is the page's own
 // `fetch`. Installed beside a program as `fluxion-net.js` - one file, no
 // dependencies, no build step - and handed to the platform's glue with the
 // others:
@@ -15,7 +15,7 @@
 // browser's rules hold: another site answers only if it allows this page to
 // ask it (CORS), and the browser sends its own user agent.
 
-/// What `state` answers: `State` in `Client.zig`.
+/// What `state` answers: the states in Web/fluxion_net_web.inl.
 const STATE = { running: 0, answered: 1, badUrl: 2, connect: 3, cancelled: 4, broken: 5 };
 
 export class Net {
@@ -39,7 +39,7 @@ export class Net {
     return len === 0 ? "" : this.decoder.decode(this.bytes(ptr, len));
   }
 
-  /// Every import `Client.zig` declares, under `fluxion_net`.
+  /// Every import the C core declares, under `fluxion_net`.
   imports() {
     const at = (id) => this.fetches[id];
     return {
